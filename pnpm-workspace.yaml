@@ -1,7 +1,7 @@
 packages:
   - frontend
   - backend
-onlyBuiltDependencies:
-  - '@biomejs/biome'
-  - esbuild
-  - sharp
+allowBuilds:
+  '@biomejs/biome': true
+  esbuild: false
+  sharp: false
