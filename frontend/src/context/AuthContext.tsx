@@ -1,29 +1,50 @@
+import { firebaseAuth, firestore, requireFirebase } from "@/lib/firebase";
 import type { UserProfile } from "@/types";
+import {
+  type ApplicationVerifier,
+  type ConfirmationResult,
+  onAuthStateChanged,
+  signInWithPhoneNumber,
+  signOut,
+} from "firebase/auth";
+import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import {
   type ReactNode,
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
+const LS_GUEST_KEY = "fb_guest";
 const LS_TOKEN_KEY = "fb_auth_token";
 const LS_PHONE_KEY = "fb_phone";
-const LS_GUEST_KEY = "fb_guest";
+const FARMER_COLLECTION = "farmers";
 
-const API_URL = "http://localhost:5000/api";
+interface FarmerRegistration {
+  phoneNumber: string;
+  name: string;
+  location: string;
+  preferredLanguage: string;
+}
 
 interface AuthContextValue {
   user: UserProfile | null;
   isGuest: boolean;
   isLoading: boolean;
-  login: (phoneNumber: string, password: string) => Promise<void>;
-  register: (
+  sendOtp: (
     phoneNumber: string,
-    name: string,
-    location: string,
-    preferredLanguage: string,
-    password: string,
+    verifier: ApplicationVerifier,
+  ) => Promise<ConfirmationResult>;
+  verifyLoginOtp: (
+    confirmation: ConfirmationResult,
+    code: string,
+  ) => Promise<void>;
+  verifyRegistrationOtp: (
+    confirmation: ConfirmationResult,
+    code: string,
+    profile: FarmerRegistration,
   ) => Promise<void>;
   logout: () => void;
   guestLogin: () => void;
@@ -31,111 +52,195 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function isFarmerProfile(value: unknown): value is UserProfile {
+  if (!value || typeof value !== "object") return false;
+  const profile = value as Record<string, unknown>;
+  return (
+    typeof profile.phoneNumber === "string" &&
+    typeof profile.name === "string" &&
+    typeof profile.location === "string" &&
+    typeof profile.preferredLanguage === "string"
+  );
+}
+
+async function getFarmerProfile(uid: string): Promise<UserProfile | null> {
+  const { db } = requireFirebase();
+  const profileSnapshot = await getDoc(doc(db, FARMER_COLLECTION, uid));
+  const profile = profileSnapshot.data();
+  return profileSnapshot.exists() && isFarmerProfile(profile) ? profile : null;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isGuest, setIsGuest] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const registrationInProgress = useRef(false);
 
-  // Restore session on mount
   useEffect(() => {
-    const savedGuest = localStorage.getItem(LS_GUEST_KEY);
-    if (savedGuest === "true") {
+    localStorage.removeItem(LS_TOKEN_KEY);
+    localStorage.removeItem(LS_PHONE_KEY);
+
+    if (localStorage.getItem(LS_GUEST_KEY) === "true") {
       setIsGuest(true);
       setIsLoading(false);
       return;
     }
 
-    const token = localStorage.getItem(LS_TOKEN_KEY);
-    const phone = localStorage.getItem(LS_PHONE_KEY);
-
-    if (!token || !phone) {
+    if (!firebaseAuth || !firestore) {
       setIsLoading(false);
       return;
     }
 
-    // Fetch user profile
-    fetch(`${API_URL}/users/${phone}`)
-      .then((res) => {
-        if (!res.ok) throw new Error("User not found");
-        return res.json();
-      })
-      .then((data) => {
-        setUser(data);
-      })
-      .catch(() => {
-        localStorage.removeItem(LS_TOKEN_KEY);
-        localStorage.removeItem(LS_PHONE_KEY);
-      })
-      .finally(() => setIsLoading(false));
+    let active = true;
+    const unsubscribe = onAuthStateChanged(
+      firebaseAuth,
+      async (firebaseUser) => {
+        if (!active) return;
+        if (registrationInProgress.current) {
+          setIsLoading(false);
+          return;
+        }
+        if (localStorage.getItem(LS_GUEST_KEY) === "true") {
+          setIsGuest(true);
+          setUser(null);
+          setIsLoading(false);
+          return;
+        }
+
+        setIsGuest(false);
+        if (!firebaseUser) {
+          setUser(null);
+          setIsLoading(false);
+          return;
+        }
+
+        try {
+          const profile = await getFarmerProfile(firebaseUser.uid);
+          if (active) setUser(profile);
+        } catch (error) {
+          console.error(
+            "Could not restore the Firebase farmer profile.",
+            error,
+          );
+          if (active) setUser(null);
+        } finally {
+          if (active) setIsLoading(false);
+        }
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
-  async function login(phoneNumber: string, password: string): Promise<void> {
-    const res = await fetch(`${API_URL}/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phoneNumber, password }),
-    });
+  async function sendOtp(
+    phoneNumber: string,
+    verifier: ApplicationVerifier,
+  ): Promise<ConfirmationResult> {
+    const { auth } = requireFirebase();
+    return signInWithPhoneNumber(auth, phoneNumber, verifier);
+  }
 
-    const data = await res.json();
+  async function verifyLoginOtp(
+    confirmation: ConfirmationResult,
+    code: string,
+  ): Promise<void> {
+    const { auth } = requireFirebase();
+    const { user: firebaseUser } = await confirmation.confirm(code);
+    const profile = await getFarmerProfile(firebaseUser.uid);
 
-    if (!res.ok) {
-      throw new Error(data.message || "Invalid credentials.");
+    if (!profile) {
+      await signOut(auth);
+      throw new Error(
+        "No farmer profile was found for this number. Please sign up.",
+      );
     }
 
-    setUser(data);
+    setUser(profile);
     setIsGuest(false);
-    localStorage.setItem(LS_TOKEN_KEY, data.token);
-    localStorage.setItem(LS_PHONE_KEY, data.phoneNumber);
     localStorage.removeItem(LS_GUEST_KEY);
   }
 
-  async function register(
-    phoneNumber: string,
-    name: string,
-    location: string,
-    preferredLanguage: string,
-    password: string,
+  async function verifyRegistrationOtp(
+    confirmation: ConfirmationResult,
+    code: string,
+    profile: FarmerRegistration,
   ): Promise<void> {
-    const res = await fetch(`${API_URL}/register`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        phoneNumber,
-        name,
-        location,
-        preferredLanguage,
-        password,
-      }),
-    });
+    const { auth, db } = requireFirebase();
+    registrationInProgress.current = true;
+    let confirmedUid: string | null = null;
+    try {
+      const { user: firebaseUser } = await confirmation.confirm(code);
+      confirmedUid = firebaseUser.uid;
+      const profileRef = doc(db, FARMER_COLLECTION, firebaseUser.uid);
+      const existingProfile = await getDoc(profileRef);
 
-    const data = await res.json();
+      if (existingProfile.exists()) {
+        await signOut(auth);
+        throw new Error(
+          "An account already exists for this number. Please sign in.",
+        );
+      }
 
-    if (!res.ok) {
-      throw new Error(data.message || "Registration failed.");
+      const farmerProfile: UserProfile = {
+        ...profile,
+        phoneNumber: firebaseUser.phoneNumber || profile.phoneNumber,
+      };
+
+      await setDoc(profileRef, {
+        ...farmerProfile,
+        createdAt: serverTimestamp(),
+      });
+      setUser(farmerProfile);
+      setIsGuest(false);
+      localStorage.removeItem(LS_GUEST_KEY);
+    } catch (error) {
+      if (auth.currentUser?.uid === confirmedUid) await signOut(auth);
+      throw error;
+    } finally {
+      registrationInProgress.current = false;
     }
-    
-    // Auto login is not done here as per flow "Automatically redirect back to the Login page so the user can log in"
   }
 
   function logout(): void {
     setUser(null);
     setIsGuest(false);
-    localStorage.removeItem(LS_TOKEN_KEY);
-    localStorage.removeItem(LS_PHONE_KEY);
     localStorage.removeItem(LS_GUEST_KEY);
+    if (firebaseAuth) {
+      void signOut(firebaseAuth).catch((error) => {
+        console.error("Could not sign out of Firebase Authentication.", error);
+      });
+    }
   }
 
   function guestLogin(): void {
     setIsGuest(true);
     setUser(null);
     localStorage.setItem(LS_GUEST_KEY, "true");
-    localStorage.removeItem(LS_TOKEN_KEY);
-    localStorage.removeItem(LS_PHONE_KEY);
+    if (firebaseAuth) {
+      void signOut(firebaseAuth).catch((error) => {
+        console.error(
+          "Could not clear the Firebase session for guest access.",
+          error,
+        );
+      });
+    }
   }
 
   return (
     <AuthContext.Provider
-      value={{ user, isGuest, isLoading, login, register, logout, guestLogin }}
+      value={{
+        user,
+        isGuest,
+        isLoading,
+        sendOtp,
+        verifyLoginOtp,
+        verifyRegistrationOtp,
+        logout,
+        guestLogin,
+      }}
     >
       {children}
     </AuthContext.Provider>

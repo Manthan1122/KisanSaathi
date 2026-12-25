@@ -1,0 +1,43 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function ownsFarmerProfile(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function hasValidFarmerProfile() {
+      return request.resource.data.keys().hasOnly([
+          "phoneNumber",
+          "name",
+          "location",
+          "preferredLanguage",
+          "createdAt"
+        ])
+        && request.resource.data.keys().hasAll([
+          "phoneNumber",
+          "name",
+          "location",
+          "preferredLanguage",
+          "createdAt"
+        ])
+        && request.resource.data.phoneNumber == request.auth.token.phone_number
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 1
+        && request.resource.data.location is string
+        && request.resource.data.location.size() > 0
+        && request.resource.data.preferredLanguage in ["en", "hi", "mr", "pa", "gu"]
+        && request.resource.data.createdAt is timestamp;
+    }
+
+    match /farmers/{uid} {
+      allow get: if ownsFarmerProfile(uid);
+      allow list: if false;
+      allow create: if ownsFarmerProfile(uid) && hasValidFarmerProfile();
+      allow update: if ownsFarmerProfile(uid)
+        && hasValidFarmerProfile()
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+  }
+}

@@ -130,7 +130,17 @@ export interface Translations {
   auth_login: string;
   auth_signup: string;
   auth_phone: string;
-  auth_password: string;
+  auth_send_otp: string;
+  auth_verify_otp: string;
+  auth_otp_sent_to: string;
+  auth_enter_otp: string;
+  auth_resend_otp: string;
+  auth_resend_in: string;
+  auth_change_phone: string;
+  auth_sending_otp: string;
+  auth_verifying_otp: string;
+  auth_state: string;
+  auth_village: string;
   auth_name: string;
   auth_location: string;
   auth_guest_demo: string;
@@ -276,7 +286,17 @@ const en: Translations = {
   auth_login: "Login",
   auth_signup: "Sign Up",
   auth_phone: "Phone Number",
-  auth_password: "Password",
+  auth_send_otp: "Send OTP",
+  auth_verify_otp: "Verify OTP",
+  auth_otp_sent_to: "Enter the 6-digit code sent to",
+  auth_enter_otp: "Verification code",
+  auth_resend_otp: "Resend OTP",
+  auth_resend_in: "Resend in",
+  auth_change_phone: "Change phone number",
+  auth_sending_otp: "Sending OTP...",
+  auth_verifying_otp: "Verifying...",
+  auth_state: "State",
+  auth_village: "Village / Location",
   auth_name: "Full Name",
   auth_location: "Village / City",
   auth_guest_demo: "Guest Demo",
@@ -413,14 +433,25 @@ const hi: Translations = {
   chatbot_subtitle: "आपका बुद्धिमान खेती सहायक",
   chatbot_placeholder: "फसल, मिट्टी, मौसम, रोग के बारे में पूछें...",
   chatbot_send: "भेजें",
-  chatbot_greeting: "नमस्ते! मैं किसान सहायक AI हूँ। नागपुर किसान नेटवर्क में आपका स्वागत है! आज मैं आपकी कैसे मदद कर सकता हूँ? मुझसे संतरे, काली मिट्टी, मौसम या फसल रोगों के बारे में पूछें।",
+  chatbot_greeting:
+    "नमस्ते! मैं किसान सहायक AI हूँ। नागपुर किसान नेटवर्क में आपका स्वागत है! आज मैं आपकी कैसे मदद कर सकता हूँ? मुझसे संतरे, काली मिट्टी, मौसम या फसल रोगों के बारे में पूछें।",
   chatbot_quick_questions: "त्वरित प्रश्न",
   auth_welcome_title: "किसान ब्रेन",
   auth_welcome_subtitle: "आपकी फसल को सशक्त बनाएं।",
   auth_login: "लॉगिन",
   auth_signup: "साइन अप",
   auth_phone: "फोन नंबर",
-  auth_password: "पासवर्ड",
+  auth_send_otp: "ओटीपी भेजें",
+  auth_verify_otp: "ओटीपी सत्यापित करें",
+  auth_otp_sent_to: "इस नंबर पर भेजा गया 6-अंकों का कोड दर्ज करें",
+  auth_enter_otp: "सत्यापन कोड",
+  auth_resend_otp: "ओटीपी फिर भेजें",
+  auth_resend_in: "फिर भेजें",
+  auth_change_phone: "फोन नंबर बदलें",
+  auth_sending_otp: "ओटीपी भेजा जा रहा है...",
+  auth_verifying_otp: "सत्यापित हो रहा है...",
+  auth_state: "राज्य",
+  auth_village: "गांव / स्थान",
   auth_name: "पूरा नाम",
   auth_location: "गांव / शहर",
   auth_guest_demo: "अतिथि डेमो",
@@ -557,14 +588,25 @@ const mr: Translations = {
   chatbot_subtitle: "तुमचा बुद्धिमान शेती सहायक",
   chatbot_placeholder: "पीक, माती, हवामान, रोगांबद्दल विचारा...",
   chatbot_send: "पाठवा",
-  chatbot_greeting: "नमस्ते! मी किसान सहायक AI आहे. नागपूर शेतकरी नेटवर्कमध्ये आपले स्वागत आहे! आज मी तुम्हाला कशी मदत करू शकतो? मला संत्री, काळी माती, हवामान किंवा पिकांच्या रोगांबद्दल विचारा.",
+  chatbot_greeting:
+    "नमस्ते! मी किसान सहायक AI आहे. नागपूर शेतकरी नेटवर्कमध्ये आपले स्वागत आहे! आज मी तुम्हाला कशी मदत करू शकतो? मला संत्री, काळी माती, हवामान किंवा पिकांच्या रोगांबद्दल विचारा.",
   chatbot_quick_questions: "जलद प्रश्न",
   auth_welcome_title: "शेतकरी ब्रेन",
   auth_welcome_subtitle: "तुमच्या पिकाला सक्षम करा.",
   auth_login: "लॉगिन",
   auth_signup: "साइन अप",
   auth_phone: "फोन नंबर",
-  auth_password: "पासवर्ड",
+  auth_send_otp: "OTP पाठवा",
+  auth_verify_otp: "OTP सत्यापित करा",
+  auth_otp_sent_to: "या नंबरवर पाठवलेला 6 अंकी कोड टाका",
+  auth_enter_otp: "सत्यापन कोड",
+  auth_resend_otp: "OTP पुन्हा पाठवा",
+  auth_resend_in: "पुन्हा पाठवा",
+  auth_change_phone: "फोन नंबर बदला",
+  auth_sending_otp: "OTP पाठवत आहे...",
+  auth_verifying_otp: "सत्यापित करत आहे...",
+  auth_state: "राज्य",
+  auth_village: "गाव / ठिकाण",
   auth_name: "पूर्ण नाव",
   auth_location: "गाव / शहर",
   auth_guest_demo: "अतिथी डेमो",
@@ -590,7 +632,13 @@ const mr: Translations = {
   low: "कमी",
 };
 
-export const translations: Record<Language, Translations> = { en, hi, mr, pa: hi, gu: hi };
+export const translations: Record<Language, Translations> = {
+  en,
+  hi,
+  mr,
+  pa: hi,
+  gu: hi,
+};
 
 export const languageNames: Record<Language, string> = {
   en: "English",

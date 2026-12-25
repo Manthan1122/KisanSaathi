@@ -75,7 +75,7 @@ export function useGetAlerts() {
           message: "High risk of Fall Armyworm in your region. Inspect crops.",
           read_status: false,
           timestamp: BigInt(Date.now()),
-        }
+        },
       ];
     },
   });
@@ -158,50 +158,6 @@ export function useMarkAlertRead() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["alerts"] });
-    },
-  });
-}
-
-export function useRegisterUser() {
-  const { actor } = useActor(createActor);
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (params: {
-      phoneNumber: string;
-      name: string;
-      location: string;
-      preferredLanguage: string;
-      password: string;
-    }) => {
-      if (!actor) throw new Error("Actor not available");
-      const result = await actor.registerUser(
-        params.phoneNumber,
-        params.name,
-        params.location,
-        params.preferredLanguage,
-        params.password,
-      );
-      if (result.__kind__ === "err") throw new Error(result.err);
-      return result.ok;
-    },
-    onSuccess: (data) => {
-      qc.setQueryData(["userProfile", data.phoneNumber], data);
-    },
-  });
-}
-
-export function useLoginUser() {
-  const { actor } = useActor(createActor);
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (params: { phoneNumber: string; password: string }) => {
-      if (!actor) throw new Error("Actor not available");
-      const result = await actor.loginUser(params.phoneNumber, params.password);
-      if (result.__kind__ === "err") throw new Error(result.err);
-      return result.ok;
-    },
-    onSuccess: (data) => {
-      qc.setQueryData(["userProfile", data.phoneNumber], data);
     },
   });
 }
