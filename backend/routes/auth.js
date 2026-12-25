@@ -1,8 +1,10 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const bcrypt = require('bcryptjs');
+const { randomBytes } = require('crypto');
 
 const router = express.Router();
+const users = new Map();
 
 const generateToken = (id) => {
   return jwt.sign({ id }, process.env.JWT_SECRET || 'fallback_secret', {
@@ -10,39 +12,54 @@ const generateToken = (id) => {
   });
 };
 
+const getPublicUser = (user) => {
+  const publicUser = { ...user };
+  delete publicUser.password;
+  return publicUser;
+};
+
 // @desc    Register a new user
 // @route   POST /api/register
 // @access  Public
 router.post('/register', async (req, res) => {
-  const { phoneNumber, name, location, preferredLanguage, password } = req.body;
+  const { phoneNumber, name, location, preferredLanguage, password } = req.body || {};
 
   try {
-    const userExists = await User.findOne({ phoneNumber });
+    if (typeof phoneNumber !== 'string' || !/^\d{10}$/.test(phoneNumber)
+      || typeof name !== 'string' || !name
+      || typeof location !== 'string' || !location
+      || typeof password !== 'string' || password.length < 6
+      || (preferredLanguage !== undefined
+        && (typeof preferredLanguage !== 'string' || !preferredLanguage))) {
+      return res.status(400).json({ message: 'Invalid user data' });
+    }
 
-    if (userExists) {
+    if (users.has(phoneNumber)) {
       return res.status(400).json({ message: 'User already exists' });
     }
 
-    const user = await User.create({
+    const now = new Date().toISOString();
+    const hashedPassword = await bcrypt.hash(password, 10);
+    if (users.has(phoneNumber)) {
+      return res.status(400).json({ message: 'User already exists' });
+    }
+
+    const user = {
+      _id: randomBytes(12).toString('hex'),
       phoneNumber,
       name,
       location,
-      preferredLanguage,
-      password,
-    });
+      preferredLanguage: preferredLanguage || 'hi',
+      password: hashedPassword,
+      createdAt: now,
+      updatedAt: now,
+    };
+    users.set(phoneNumber, user);
 
-    if (user) {
-      res.status(201).json({
-        _id: user._id,
-        phoneNumber: user.phoneNumber,
-        name: user.name,
-        location: user.location,
-        preferredLanguage: user.preferredLanguage,
-        token: generateToken(user._id),
-      });
-    } else {
-      res.status(400).json({ message: 'Invalid user data' });
-    }
+    res.status(201).json({
+      ...getPublicUser(user),
+      token: generateToken(user._id),
+    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -52,12 +69,12 @@ router.post('/register', async (req, res) => {
 // @route   POST /api/login
 // @access  Public
 router.post('/login', async (req, res) => {
-  const { phoneNumber, password } = req.body;
+  const { phoneNumber, password } = req.body || {};
 
   try {
-    const user = await User.findOne({ phoneNumber });
+    const user = users.get(phoneNumber);
 
-    if (user && (await user.matchPassword(password))) {
+    if (user && typeof password === 'string' && await bcrypt.compare(password, user.password)) {
       res.json({
         _id: user._id,
         phoneNumber: user.phoneNumber,
@@ -79,8 +96,7 @@ router.post('/login', async (req, res) => {
 // @access  Public
 router.get('/users', async (req, res) => {
   try {
-    const users = await User.find({}).select('-password');
-    res.json(users);
+    res.json(Array.from(users.values(), getPublicUser));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -91,9 +107,9 @@ router.get('/users', async (req, res) => {
 // @access  Public
 router.get('/users/:phone', async (req, res) => {
   try {
-    const user = await User.findOne({ phoneNumber: req.params.phone }).select('-password');
+    const user = users.get(req.params.phone);
     if (user) {
-      res.json(user);
+      res.json(getPublicUser(user));
     } else {
       res.status(404).json({ message: 'User not found' });
     }
