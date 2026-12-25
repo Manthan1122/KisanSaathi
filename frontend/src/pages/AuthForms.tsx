@@ -24,19 +24,65 @@ const OTP_SLOT_IDS = ["first", "second", "third", "fourth", "fifth", "sixth"];
 const inputCls =
   "w-full px-4 py-3 rounded-2xl border border-border bg-background/50 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary transition-smooth text-sm";
 
+type WindowWithRecaptcha = Window & {
+  grecaptcha?: {
+    reset: (widgetId?: number) => void;
+  };
+};
+
+function resetRecaptchaWidget(widgetId: number): void {
+  const grecaptcha = (window as WindowWithRecaptcha).grecaptcha;
+  if (!grecaptcha) {
+    throw new Error("reCAPTCHA is unavailable. Reload the page and try again.");
+  }
+  grecaptcha.reset(widgetId);
+}
+
+function getOtpErrorMessage(error: unknown, fallback: string): string {
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String(error.code)
+      : "";
+
+  const messages: Record<string, string> = {
+    "auth/billing-not-enabled":
+      "Firebase billing is not enabled for phone authentication. Enable billing in Firebase Console to send OTPs.",
+    "auth/captcha-check-failed":
+      "The reCAPTCHA challenge expired or failed. Please try sending the OTP again.",
+    "auth/invalid-app-credential":
+      "The reCAPTCHA verification expired. Please resend the OTP.",
+    "auth/missing-app-credential":
+      "The reCAPTCHA verification is missing. Please retry the OTP request.",
+    "auth/code-expired": "This OTP has expired. Request a new code.",
+    "auth/invalid-verification-code":
+      "That OTP is incorrect. Check the code or request a new one.",
+    "auth/too-many-requests":
+      "Too many OTP requests. Wait a while before trying again.",
+  };
+
+  if (messages[code]) return messages[code];
+  return error instanceof Error ? error.message : fallback;
+}
+
 function usePhoneOtp() {
   const { sendOtp } = useAuth();
   const captchaContainer = useRef<HTMLDivElement>(null);
   const verifier = useRef<RecaptchaVerifier | null>(null);
+  const widgetId = useRef<number | null>(null);
+  const requestInFlight = useRef<Promise<ConfirmationResult> | null>(null);
+  const hasRequestedOtp = useRef(false);
+  const needsChallengeReset = useRef(false);
 
   useEffect(
     () => () => {
       verifier.current?.clear();
+      verifier.current = null;
+      widgetId.current = null;
     },
     [],
   );
 
-  async function requestOtp(phoneNumber: string): Promise<ConfirmationResult> {
+  async function getVerifier(): Promise<RecaptchaVerifier> {
     const { auth } = requireFirebase();
     if (!captchaContainer.current) {
       throw new Error(
@@ -44,21 +90,75 @@ function usePhoneOtp() {
       );
     }
 
-    verifier.current?.clear();
-    verifier.current = new RecaptchaVerifier(auth, captchaContainer.current, {
-      size: "invisible",
-    });
+    if (!verifier.current) {
+      verifier.current = new RecaptchaVerifier(auth, captchaContainer.current, {
+        size: "invisible",
+        "expired-callback": () => {
+          needsChallengeReset.current = true;
+        },
+      });
+    }
 
-    try {
-      return await sendOtp(phoneNumber, verifier.current);
-    } catch (error) {
-      verifier.current.clear();
-      verifier.current = null;
-      throw error;
+    if (widgetId.current === null) {
+      widgetId.current = await verifier.current.render();
+    }
+
+    return verifier.current;
+  }
+
+  function resetChallenge(): void {
+    if (widgetId.current === null) {
+      needsChallengeReset.current = true;
+      return;
+    }
+    resetRecaptchaWidget(widgetId.current);
+    needsChallengeReset.current = false;
+  }
+
+  function resetPhoneFlow(): void {
+    hasRequestedOtp.current = false;
+    needsChallengeReset.current = true;
+    if (widgetId.current !== null && typeof window !== "undefined") {
+      const grecaptcha = (window as WindowWithRecaptcha).grecaptcha;
+      if (grecaptcha) {
+        try {
+          grecaptcha.reset(widgetId.current);
+          needsChallengeReset.current = false;
+        } catch (error) {
+          toast.error(getOtpErrorMessage(error, "Could not reset reCAPTCHA."));
+        }
+      }
     }
   }
 
-  return { captchaContainer, requestOtp };
+  async function requestOtp(phoneNumber: string): Promise<ConfirmationResult> {
+    if (requestInFlight.current) return requestInFlight.current;
+
+    const request = (async () => {
+      try {
+        const appVerifier = await getVerifier();
+        if (hasRequestedOtp.current || needsChallengeReset.current) {
+          resetChallenge();
+        }
+        hasRequestedOtp.current = true;
+        return await sendOtp(phoneNumber, appVerifier);
+      } catch (error) {
+        needsChallengeReset.current = true;
+        throw error;
+      }
+    })();
+
+    requestInFlight.current = request;
+    try {
+      return await request;
+    } finally {
+      if (requestInFlight.current === request) {
+        requestInFlight.current = null;
+      }
+    }
+  }
+
+  return { captchaContainer, requestOtp, resetPhoneFlow };
 }
 
 function useResendCountdown() {
@@ -83,9 +183,11 @@ function useResendCountdown() {
 function PhoneNumberField({
   phone,
   onChange,
+  disabled,
 }: {
   phone: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
 }) {
   const { t } = useLanguage();
 
@@ -104,6 +206,7 @@ function PhoneNumberField({
         <input
           type="tel"
           id="auth-phone-input"
+          disabled={disabled}
           inputMode="numeric"
           autoComplete="tel-national"
           value={phone}
@@ -222,7 +325,7 @@ export function LoginForm({ onToggle }: { onToggle: () => void }) {
   const { guestLogin, verifyLoginOtp } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
-  const { captchaContainer, requestOtp } = usePhoneOtp();
+  const { captchaContainer, requestOtp, resetPhoneFlow } = usePhoneOtp();
   const countdown = useResendCountdown();
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
@@ -245,9 +348,7 @@ export function LoginForm({ onToggle }: { onToggle: () => void }) {
       countdown.start();
       toast.success("Verification code sent.");
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not send OTP.",
-      );
+      toast.error(getOtpErrorMessage(error, "Could not send OTP."));
     } finally {
       setLoading(false);
     }
@@ -260,15 +361,14 @@ export function LoginForm({ onToggle }: { onToggle: () => void }) {
       await verifyLoginOtp(confirmation, otp);
       await navigate({ to: "/" });
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "OTP verification failed.",
-      );
+      toast.error(getOtpErrorMessage(error, "OTP verification failed."));
     } finally {
       setLoading(false);
     }
   }
 
   function changePhone() {
+    resetPhoneFlow();
     setConfirmation(null);
     setOtp("");
     countdown.reset();
@@ -304,7 +404,11 @@ export function LoginForm({ onToggle }: { onToggle: () => void }) {
           }}
           className="space-y-4"
         >
-          <PhoneNumberField phone={phone} onChange={setPhone} />
+          <PhoneNumberField
+            phone={phone}
+            onChange={setPhone}
+            disabled={loading}
+          />
           <button
             type="submit"
             disabled={loading}
@@ -346,7 +450,7 @@ export function SignupForm({ onToggle }: { onToggle: () => void }) {
   const { verifyRegistrationOtp } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
-  const { captchaContainer, requestOtp } = usePhoneOtp();
+  const { captchaContainer, requestOtp, resetPhoneFlow } = usePhoneOtp();
   const countdown = useResendCountdown();
   const [phone, setPhone] = useState("");
   const [name, setName] = useState("");
@@ -385,9 +489,7 @@ export function SignupForm({ onToggle }: { onToggle: () => void }) {
       countdown.start();
       toast.success("Verification code sent.");
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not send OTP.",
-      );
+      toast.error(getOtpErrorMessage(error, "Could not send OTP."));
     } finally {
       setLoading(false);
     }
@@ -412,15 +514,14 @@ export function SignupForm({ onToggle }: { onToggle: () => void }) {
       toast.success("Phone verified and farmer profile created.");
       await navigate({ to: "/" });
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "OTP verification failed.",
-      );
+      toast.error(getOtpErrorMessage(error, "OTP verification failed."));
     } finally {
       setLoading(false);
     }
   }
 
   function changePhone() {
+    resetPhoneFlow();
     setConfirmation(null);
     setOtp("");
     countdown.reset();
@@ -475,7 +576,11 @@ export function SignupForm({ onToggle }: { onToggle: () => void }) {
             />
           </div>
 
-          <PhoneNumberField phone={phone} onChange={setPhone} />
+          <PhoneNumberField
+            phone={phone}
+            onChange={setPhone}
+            disabled={loading}
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
